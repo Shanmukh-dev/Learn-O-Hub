@@ -22,7 +22,7 @@ import {
   getDocs,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { StudyGuide, Folder, UserProfile, Achievement, MistakeRecord, AppNotification } from '../types';
+import { StudyGuide, Folder, UserProfile, Achievement, MistakeRecord, AppNotification, GroupMember } from '../types';
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
@@ -138,10 +138,66 @@ export const saveFolderToCloud = async (userId: string, folder: Folder) => {
   await setDoc(folderRef, sanitizeForFirestore(folder));
 };
 
-export const deleteFolderFromCloud = async (userId: string, folderId: string) => {
+export const deleteFolderFromCloud = async (
+  userId: string,
+  folderId: string,
+  folder?: Folder,
+  containedGuides?: StudyGuide[],
+  currentUserProfile?: UserProfile
+) => {
   if (!userId) return;
+
+  // 1. Delete folder from deleting user's store
   const folderRef = doc(db, 'users', userId, 'folders', folderId);
   await deleteDoc(folderRef);
+
+  // 2. Delete shared link reference if present
+  try {
+    await deleteDoc(doc(db, 'shared_folders', folderId));
+  } catch (err) {
+    // Ignore error if shared_folders doc does not exist
+  }
+
+  // 3. If deleting user is the owner and there are members, delete for members & send notification
+  if (folder) {
+    const isOwner = !folder.ownerUid || folder.ownerUid === userId;
+    const members = folder.members || [];
+    if (isOwner && members.length > 0) {
+      for (const member of members) {
+        if (member.uid !== userId) {
+          try {
+            await deleteDoc(doc(db, 'users', member.uid, 'folders', folderId));
+
+            if (containedGuides && containedGuides.length > 0) {
+              for (const g of containedGuides) {
+                await deleteDoc(doc(db, 'users', member.uid, 'guides', g.id));
+              }
+            }
+
+            const notifRef = doc(collection(db, 'notifications'));
+            const deleteNotif: AppNotification = {
+              id: notifRef.id,
+              type: 'material_deleted',
+              senderUid: userId,
+              senderName: currentUserProfile?.name || folder.ownerName || 'Group Owner',
+              senderUserId: currentUserProfile?.userId || folder.ownerUserId,
+              recipientUid: member.uid,
+              recipientUserId: member.userId,
+              itemType: 'folder',
+              itemId: folderId,
+              itemTitle: folder.name,
+              itemOwnerUid: userId,
+              status: 'info',
+              createdAt: new Date().toISOString(),
+            };
+            await setDoc(notifRef, sanitizeForFirestore(deleteNotif));
+          } catch (err) {
+            console.error(`Error cascading folder deletion to member ${member.uid}:`, err);
+          }
+        }
+      }
+    }
+  }
 };
 
 // Study Guides Realtime Sync
@@ -169,10 +225,59 @@ export const saveGuideToCloud = async (userId: string, guide: StudyGuide) => {
   await setDoc(guideRef, sanitizeForFirestore(guide));
 };
 
-export const deleteGuideFromCloud = async (userId: string, guideId: string) => {
+export const deleteGuideFromCloud = async (
+  userId: string,
+  guideId: string,
+  guide?: StudyGuide,
+  currentUserProfile?: UserProfile
+) => {
   if (!userId) return;
+
+  // 1. Delete guide from deleting user's store
   const guideRef = doc(db, 'users', userId, 'guides', guideId);
   await deleteDoc(guideRef);
+
+  // 2. Delete shared link reference if present
+  try {
+    await deleteDoc(doc(db, 'shared_guides', guideId));
+  } catch (err) {
+    // Ignore error if shared_guides doc does not exist
+  }
+
+  // 3. If deleting user is the owner and there are members, delete for members & send notification
+  if (guide) {
+    const isOwner = !guide.ownerUid || guide.ownerUid === userId;
+    const members = guide.members || [];
+    if (isOwner && members.length > 0) {
+      for (const member of members) {
+        if (member.uid !== userId) {
+          try {
+            await deleteDoc(doc(db, 'users', member.uid, 'guides', guideId));
+
+            const notifRef = doc(collection(db, 'notifications'));
+            const deleteNotif: AppNotification = {
+              id: notifRef.id,
+              type: 'material_deleted',
+              senderUid: userId,
+              senderName: currentUserProfile?.name || guide.ownerName || 'Group Owner',
+              senderUserId: currentUserProfile?.userId || guide.ownerUserId,
+              recipientUid: member.uid,
+              recipientUserId: member.userId,
+              itemType: 'guide',
+              itemId: guideId,
+              itemTitle: guide.title,
+              itemOwnerUid: userId,
+              status: 'info',
+              createdAt: new Date().toISOString(),
+            };
+            await setDoc(notifRef, sanitizeForFirestore(deleteNotif));
+          } catch (err) {
+            console.error(`Error cascading guide deletion to member ${member.uid}:`, err);
+          }
+        }
+      }
+    }
+  }
 };
 
 // Achievements Realtime Sync
@@ -460,8 +565,27 @@ export const respondToInvitation = async (
   // 1. Mark notification accepted
   await setDoc(notifRef, { status: 'accepted' }, { merge: true });
 
-  // 2. Add item to recipient's library
+  // 2. Add item to recipient's library with updated members list
   if (notif.itemSnapshot) {
+    const ownerMember: GroupMember = {
+      uid: notif.itemOwnerUid,
+      name: notif.itemOwnerName || 'Owner',
+      userId: notif.itemOwnerUserId,
+      role: 'owner',
+    };
+    const recipientMember: GroupMember = {
+      uid: recipientProfile.id,
+      name: recipientProfile.name,
+      email: recipientProfile.email,
+      userId: recipientProfile.userId,
+      avatarUrl: recipientProfile.avatarUrl,
+      role: 'member',
+      joinedAt: new Date().toISOString(),
+    };
+    const existingMembers: GroupMember[] = notif.itemSnapshot.members || [];
+    const mergedMembers = [ownerMember, ...existingMembers.filter((m) => m.uid !== ownerMember.uid), recipientMember];
+    const uniqueMembers = Array.from(new Map(mergedMembers.map((m) => [m.uid, m])).values());
+
     if (notif.itemType === 'folder') {
       const folderData: Folder = {
         ...notif.itemSnapshot,
@@ -469,10 +593,18 @@ export const respondToInvitation = async (
         ownerUid: notif.itemOwnerUid,
         ownerName: notif.itemOwnerName,
         ownerUserId: notif.itemOwnerUserId,
+        members: uniqueMembers,
       };
       await setDoc(
         doc(db, 'users', recipientProfile.id, 'folders', folderData.id),
         sanitizeForFirestore(folderData)
+      );
+
+      // Update owner's copy with the new member list
+      await setDoc(
+        doc(db, 'users', notif.itemOwnerUid, 'folders', folderData.id),
+        { isGroupStudy: true, members: uniqueMembers },
+        { merge: true }
       );
 
       // Copy contained guides if present
@@ -485,10 +617,16 @@ export const respondToInvitation = async (
             ownerUid: notif.itemOwnerUid,
             ownerName: notif.itemOwnerName,
             ownerUserId: notif.itemOwnerUserId,
+            members: uniqueMembers,
           };
           await setDoc(
             doc(db, 'users', recipientProfile.id, 'guides', guideData.id),
             sanitizeForFirestore(guideData)
+          );
+          await setDoc(
+            doc(db, 'users', notif.itemOwnerUid, 'guides', guideData.id),
+            { isGroupStudy: true, members: uniqueMembers },
+            { merge: true }
           );
         }
       }
@@ -503,10 +641,16 @@ export const respondToInvitation = async (
         ownerUid: notif.itemOwnerUid,
         ownerName: notif.itemOwnerName,
         ownerUserId: notif.itemOwnerUserId,
+        members: uniqueMembers,
       };
       await setDoc(
         doc(db, 'users', recipientProfile.id, 'guides', guideData.id),
         sanitizeForFirestore(guideData)
+      );
+      await setDoc(
+        doc(db, 'users', notif.itemOwnerUid, 'guides', guideData.id),
+        { isGroupStudy: true, members: uniqueMembers },
+        { merge: true }
       );
 
       if (onAccessGranted) {
@@ -575,6 +719,24 @@ export const respondToAccessRequest = async (
 
   // Grant item to requester's library
   if (itemSnapshot) {
+    const ownerMember: GroupMember = {
+      uid: ownerProfile.id,
+      name: ownerProfile.name,
+      userId: ownerProfile.userId,
+      role: 'owner',
+    };
+    const requestorMember: GroupMember = {
+      uid: notif.senderUid,
+      name: notif.senderName,
+      userId: notif.senderUserId,
+      email: notif.senderEmail,
+      role: 'member',
+      joinedAt: new Date().toISOString(),
+    };
+    const existingMembers: GroupMember[] = itemSnapshot.members || [];
+    const mergedMembers = [ownerMember, ...existingMembers.filter((m) => m.uid !== ownerMember.uid), requestorMember];
+    const uniqueMembers = Array.from(new Map(mergedMembers.map((m) => [m.uid, m])).values());
+
     if (notif.itemType === 'folder') {
       const folderData: Folder = {
         ...itemSnapshot,
@@ -582,10 +744,18 @@ export const respondToAccessRequest = async (
         ownerUid: ownerProfile.id,
         ownerName: ownerProfile.name,
         ownerUserId: ownerProfile.userId,
+        members: uniqueMembers,
       };
       await setDoc(
         doc(db, 'users', notif.senderUid, 'folders', folderData.id),
         sanitizeForFirestore(folderData)
+      );
+
+      // Update owner's copy with the new member list
+      await setDoc(
+        doc(db, 'users', ownerProfile.id, 'folders', folderData.id),
+        { isGroupStudy: true, members: uniqueMembers },
+        { merge: true }
       );
 
       if (containedGuides && containedGuides.length > 0) {
@@ -597,10 +767,16 @@ export const respondToAccessRequest = async (
             ownerUid: ownerProfile.id,
             ownerName: ownerProfile.name,
             ownerUserId: ownerProfile.userId,
+            members: uniqueMembers,
           };
           await setDoc(
             doc(db, 'users', notif.senderUid, 'guides', guideData.id),
             sanitizeForFirestore(guideData)
+          );
+          await setDoc(
+            doc(db, 'users', ownerProfile.id, 'guides', guideData.id),
+            { isGroupStudy: true, members: uniqueMembers },
+            { merge: true }
           );
         }
       }
@@ -611,10 +787,16 @@ export const respondToAccessRequest = async (
         ownerUid: ownerProfile.id,
         ownerName: ownerProfile.name,
         ownerUserId: ownerProfile.userId,
+        members: uniqueMembers,
       };
       await setDoc(
         doc(db, 'users', notif.senderUid, 'guides', guideData.id),
         sanitizeForFirestore(guideData)
+      );
+      await setDoc(
+        doc(db, 'users', ownerProfile.id, 'guides', guideData.id),
+        { isGroupStudy: true, members: uniqueMembers },
+        { merge: true }
       );
     }
   }
@@ -638,5 +820,39 @@ export const respondToAccessRequest = async (
   };
 
   await setDoc(responseNotifRef, sanitizeForFirestore(responseNotif));
+};
+
+// Exit a group study item (folder or study guide)
+export const exitGroupStudyItem = async (
+  userUid: string,
+  itemType: 'folder' | 'guide',
+  itemId: string,
+  ownerUid?: string
+): Promise<void> => {
+  if (!userUid || !itemId) return;
+
+  // 1. Delete item from user's local cloud collection
+  if (itemType === 'folder') {
+    await deleteDoc(doc(db, 'users', userUid, 'folders', itemId));
+  } else {
+    await deleteDoc(doc(db, 'users', userUid, 'guides', itemId));
+  }
+
+  // 2. If ownerUid exists and is different from userUid, remove member from owner's item doc
+  if (ownerUid && ownerUid !== userUid) {
+    try {
+      const colName = itemType === 'folder' ? 'folders' : 'guides';
+      const ownerItemRef = doc(db, 'users', ownerUid, colName, itemId);
+      const ownerSnap = await getDoc(ownerItemRef);
+      if (ownerSnap.exists()) {
+        const data = ownerSnap.data();
+        const currentMembers: GroupMember[] = data.members || [];
+        const updatedMembers = currentMembers.filter((m) => m.uid !== userUid);
+        await setDoc(ownerItemRef, { members: updatedMembers }, { merge: true });
+      }
+    } catch (err) {
+      console.error('Error updating owner members list on exit:', err);
+    }
+  }
 };
 

@@ -13,6 +13,16 @@ export interface SourceFile {
   uploadedAt: string;
 }
 
+export interface GroupMember {
+  uid: string;
+  name: string;
+  email?: string;
+  userId?: string;
+  avatarUrl?: string;
+  role: 'owner' | 'member';
+  joinedAt?: string;
+}
+
 export interface Folder {
   id: string;
   name: string;
@@ -23,6 +33,7 @@ export interface Folder {
   ownerUid?: string;
   ownerName?: string;
   ownerUserId?: string;
+  members?: GroupMember[];
 }
 
 export interface TeachingCard {
@@ -89,11 +100,12 @@ export interface StudyGuide {
   ownerUid?: string;
   ownerName?: string;
   ownerUserId?: string;
+  members?: GroupMember[];
 }
 
 export interface AppNotification {
   id: string;
-  type: 'invitation' | 'access_request' | 'access_granted' | 'access_declined' | 'invitation_accepted';
+  type: 'invitation' | 'access_request' | 'access_granted' | 'access_declined' | 'invitation_accepted' | 'material_deleted';
   senderUid: string;
   senderName: string;
   senderUserId?: string;
@@ -108,7 +120,7 @@ export interface AppNotification {
   itemOwnerUid: string;
   itemOwnerName?: string;
   itemOwnerUserId?: string;
-  status: 'pending' | 'accepted' | 'declined';
+  status: 'pending' | 'accepted' | 'declined' | 'info';
   createdAt: string;
   itemSnapshot?: any;
   containedGuides?: StudyGuide[];

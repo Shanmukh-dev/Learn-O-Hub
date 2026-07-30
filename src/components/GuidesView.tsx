@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { StudyGuide, Folder } from '../types';
+import { StudyGuide, Folder, UserProfile, GroupMember } from '../types';
+import { JoinedMembersModal } from './JoinedMembersModal';
+import { ExitGroupModal } from './ExitGroupModal';
 import {
   BookOpen,
   FolderPlus,
@@ -27,11 +29,13 @@ import {
   Palette,
   Share2,
   Users,
+  LogOut,
 } from 'lucide-react';
 
 interface GuidesViewProps {
   guides: StudyGuide[];
   folders: Folder[];
+  currentUser: UserProfile;
   activeFolderId?: string;
   onSelectFolder: (folderId?: string) => void;
   onCreateFolder: (name: string, color: string) => void;
@@ -44,6 +48,7 @@ interface GuidesViewProps {
   onDeleteGuide: (guideId: string) => void;
   onMoveGuideFolder: (guideId: string, folderId?: string) => void;
   onShareItem?: (itemType: 'folder' | 'guide', item: Folder | StudyGuide) => void;
+  onExitGroup?: (itemType: 'folder' | 'guide', itemId: string) => void;
 }
 
 interface ContextMenuState {
@@ -56,6 +61,7 @@ interface ContextMenuState {
 export const GuidesView: React.FC<GuidesViewProps> = ({
   guides,
   folders,
+  currentUser,
   activeFolderId,
   onSelectFolder,
   onCreateFolder,
@@ -68,6 +74,7 @@ export const GuidesView: React.FC<GuidesViewProps> = ({
   onDeleteGuide,
   onMoveGuideFolder,
   onShareItem,
+  onExitGroup,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -88,6 +95,24 @@ export const GuidesView: React.FC<GuidesViewProps> = ({
 
   const [deletingItem, setDeletingItem] = useState<{ id: string; type: 'folder' | 'guide'; name: string } | null>(null);
   const [movingGuide, setMovingGuide] = useState<StudyGuide | null>(null);
+
+  const [joinedMembersModal, setJoinedMembersModal] = useState<{
+    itemTitle: string;
+    itemType: 'folder' | 'guide';
+    members: GroupMember[];
+    ownerUid?: string;
+    ownerName?: string;
+    ownerUserId?: string;
+  } | null>(null);
+
+  const [exitingItem, setExitingItem] = useState<{
+    id: string;
+    type: 'folder' | 'guide';
+    name: string;
+    ownerUid?: string;
+  } | null>(null);
+
+  const isOwner = (item: Folder | StudyGuide) => !item.ownerUid || item.ownerUid === currentUser.id;
 
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -196,19 +221,27 @@ export const GuidesView: React.FC<GuidesViewProps> = ({
         return;
       }
 
-      // Delete / Backspace -> Delete selected item
+      // Delete / Backspace -> Delete (if owner) or Exit (if non-owner)
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedItem) {
         e.preventDefault();
         setContextMenu(null);
         if (selectedItem.type === 'folder') {
           const f = folders.find((fol) => fol.id === selectedItem.id);
           if (f) {
-            setDeletingItem({ id: f.id, type: 'folder', name: f.name });
+            if (!f.ownerUid || f.ownerUid === currentUser.id) {
+              setDeletingItem({ id: f.id, type: 'folder', name: f.name });
+            } else {
+              setExitingItem({ id: f.id, type: 'folder', name: f.name, ownerUid: f.ownerUid });
+            }
           }
         } else {
           const g = guides.find((gui) => gui.id === selectedItem.id);
           if (g) {
-            setDeletingItem({ id: g.id, type: 'guide', name: g.title });
+            if (!g.ownerUid || g.ownerUid === currentUser.id) {
+              setDeletingItem({ id: g.id, type: 'guide', name: g.title });
+            } else {
+              setExitingItem({ id: g.id, type: 'guide', name: g.title, ownerUid: g.ownerUid });
+            }
           }
         }
       }
@@ -496,14 +529,35 @@ export const GuidesView: React.FC<GuidesViewProps> = ({
                       <FolderIcon className="w-6 h-6 fill-current" />
                     </div>
 
-                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                      {onShareItem && (
+                    <div className="flex items-center gap-1">
+                      {(folder.isGroupStudy || (folder.members && folder.members.length > 1) || (folder.ownerUid && folder.ownerUid !== currentUser.id)) && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setJoinedMembersModal({
+                              itemTitle: folder.name,
+                              itemType: 'folder',
+                              members: folder.members || [],
+                              ownerUid: folder.ownerUid || currentUser.id,
+                              ownerName: folder.ownerName || currentUser.name,
+                              ownerUserId: folder.ownerUserId || currentUser.userId,
+                            });
+                          }}
+                          className="p-1 text-sky-600 hover:bg-sky-50 rounded-lg transition-colors flex items-center gap-0.5 font-black text-[11px]"
+                          title="View Joined Group Members"
+                        >
+                          <Users className="w-3.5 h-3.5" />
+                          <span>{folder.members?.length || 1}</span>
+                        </button>
+                      )}
+
+                      {onShareItem && isOwner(folder) && (
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
                             onShareItem('folder', folder);
                           }}
-                          className="p-1 text-slate-400 hover:text-sky-600 hover:bg-sky-50 rounded-lg transition-colors"
+                          className="p-1 text-slate-400 hover:text-sky-600 hover:bg-sky-50 rounded-lg transition-colors opacity-0 group-hover:opacity-100"
                           title="Share Folder"
                         >
                           <Share2 className="w-4 h-4" />
@@ -511,7 +565,7 @@ export const GuidesView: React.FC<GuidesViewProps> = ({
                       )}
                       <button
                         onClick={(e) => handleContextMenu(e, 'folder', folder.id)}
-                        className="p-1 text-slate-300 hover:text-slate-600 rounded-lg transition-colors"
+                        className="p-1 text-slate-300 hover:text-slate-600 rounded-lg transition-colors opacity-0 group-hover:opacity-100"
                       >
                         <MoreVertical className="w-4 h-4" />
                       </button>
@@ -746,7 +800,28 @@ export const GuidesView: React.FC<GuidesViewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1.5">
-                      {onShareItem && (
+                      {(guide.isGroupStudy || (guide.members && guide.members.length > 1) || (guide.ownerUid && guide.ownerUid !== currentUser.id)) && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setJoinedMembersModal({
+                              itemTitle: guide.title,
+                              itemType: 'guide',
+                              members: guide.members || [],
+                              ownerUid: guide.ownerUid || currentUser.id,
+                              ownerName: guide.ownerName || currentUser.name,
+                              ownerUserId: guide.ownerUserId || currentUser.userId,
+                            });
+                          }}
+                          className="px-2.5 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-700 font-black text-xs rounded-xl transition-colors cursor-pointer flex items-center gap-1 border border-sky-200"
+                          title="View Joined Group Members"
+                        >
+                          <Users className="w-3.5 h-3.5 text-sky-600" />
+                          <span>{guide.members?.length || 1} joined</span>
+                        </button>
+                      )}
+
+                      {onShareItem && isOwner(guide) && (
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
@@ -832,161 +907,240 @@ export const GuidesView: React.FC<GuidesViewProps> = ({
             </>
           )}
 
-          {contextMenu.type === 'folder' && contextMenu.targetId && (
-            <>
-              <button
-                onClick={() => {
-                  const targetId = contextMenu.targetId;
-                  setContextMenu(null);
-                  if (targetId) onSelectFolder(targetId);
-                }}
-                className="w-full text-left px-3 py-2 hover:bg-emerald-50 hover:text-emerald-700 rounded-xl flex items-center gap-2 transition-colors cursor-pointer"
-              >
-                <FolderOpen className="w-4 h-4 text-emerald-600" />
-                <span>Open Folder</span>
-              </button>
-
-              {onShareItem && (
+          {contextMenu.type === 'folder' && contextMenu.targetId && (() => {
+            const f = folders.find((fol) => fol.id === contextMenu.targetId);
+            const folderIsOwner = f ? isOwner(f) : true;
+            return (
+              <>
                 <button
                   onClick={() => {
-                    const f = folders.find((fol) => fol.id === contextMenu.targetId);
+                    const targetId = contextMenu.targetId;
                     setContextMenu(null);
-                    if (f) onShareItem('folder', f);
+                    if (targetId) onSelectFolder(targetId);
                   }}
-                  className="w-full text-left px-3 py-2 hover:bg-sky-50 hover:text-sky-700 rounded-xl flex items-center gap-2 transition-colors cursor-pointer"
+                  className="w-full text-left px-3 py-2 hover:bg-emerald-50 hover:text-emerald-700 rounded-xl flex items-center gap-2 transition-colors cursor-pointer"
                 >
-                  <Share2 className="w-4 h-4 text-sky-600" />
-                  <span>Share / Invite Friends</span>
+                  <FolderOpen className="w-4 h-4 text-emerald-600" />
+                  <span>Open Folder</span>
                 </button>
-              )}
 
-              <button
-                onClick={() => {
-                  const f = folders.find((fol) => fol.id === contextMenu.targetId);
-                  setContextMenu(null);
-                  if (f) {
-                    setFolderModalData({ id: f.id, name: f.name, color: f.color });
-                    setShowFolderModal(true);
-                  }
-                }}
-                className="w-full text-left px-3 py-2 hover:bg-slate-100 rounded-xl flex items-center justify-between transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-2">
-                  <Edit3 className="w-4 h-4 text-slate-500" />
-                  <span>Rename & Edit Color</span>
-                </div>
-                <span className="text-[10px] font-mono text-slate-400">F2</span>
-              </button>
+                {onShareItem && folderIsOwner && f && (
+                  <button
+                    onClick={() => {
+                      setContextMenu(null);
+                      onShareItem('folder', f);
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-sky-50 hover:text-sky-700 rounded-xl flex items-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <Share2 className="w-4 h-4 text-sky-600" />
+                    <span>Share / Invite Friends</span>
+                  </button>
+                )}
 
-              <div className="my-1 border-t border-slate-100" />
+                {f && (f.isGroupStudy || (f.members && f.members.length > 1) || (f.ownerUid && f.ownerUid !== currentUser.id)) && (
+                  <button
+                    onClick={() => {
+                      setContextMenu(null);
+                      setJoinedMembersModal({
+                        itemTitle: f.name,
+                        itemType: 'folder',
+                        members: f.members || [],
+                        ownerUid: f.ownerUid || currentUser.id,
+                        ownerName: f.ownerName || currentUser.name,
+                        ownerUserId: f.ownerUserId || currentUser.userId,
+                      });
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-sky-50 hover:text-sky-700 rounded-xl flex items-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <Users className="w-4 h-4 text-sky-600" />
+                    <span>View Joined Members ({f.members?.length || 1})</span>
+                  </button>
+                )}
 
-              <button
-                onClick={() => {
-                  const f = folders.find((fol) => fol.id === contextMenu.targetId);
-                  setContextMenu(null);
-                  if (f) {
-                    setDeletingItem({ id: f.id, type: 'folder', name: f.name });
-                  }
-                }}
-                className="w-full text-left px-3 py-2 hover:bg-rose-50 hover:text-rose-600 rounded-xl flex items-center justify-between transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-2">
-                  <Trash2 className="w-4 h-4 text-rose-500" />
-                  <span>Delete Folder</span>
-                </div>
-                <span className="text-[10px] font-mono text-slate-400">Del</span>
-              </button>
-            </>
-          )}
+                {folderIsOwner && (
+                  <button
+                    onClick={() => {
+                      setContextMenu(null);
+                      if (f) {
+                        setFolderModalData({ id: f.id, name: f.name, color: f.color });
+                        setShowFolderModal(true);
+                      }
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-slate-100 rounded-xl flex items-center justify-between transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2">
+                      <Edit3 className="w-4 h-4 text-slate-500" />
+                      <span>Rename & Edit Color</span>
+                    </div>
+                    <span className="text-[10px] font-mono text-slate-400">F2</span>
+                  </button>
+                )}
 
-          {contextMenu.type === 'guide' && contextMenu.targetId && (
-            <>
-              <button
-                onClick={() => {
-                  const guideId = contextMenu.targetId;
-                  setContextMenu(null);
-                  if (guideId) onOpenGuidePath(guideId);
-                }}
-                className="w-full text-left px-3 py-2 hover:bg-emerald-50 hover:text-emerald-700 rounded-xl flex items-center gap-2 transition-colors cursor-pointer"
-              >
-                <BookOpen className="w-4 h-4 text-emerald-600" />
-                <span>Open Study Path</span>
-              </button>
+                <div className="my-1 border-t border-slate-100" />
 
-              {onShareItem && (
+                {folderIsOwner ? (
+                  <button
+                    onClick={() => {
+                      setContextMenu(null);
+                      if (f) {
+                        setDeletingItem({ id: f.id, type: 'folder', name: f.name });
+                      }
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-rose-50 hover:text-rose-600 rounded-xl flex items-center justify-between transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2">
+                      <Trash2 className="w-4 h-4 text-rose-500" />
+                      <span>Delete Folder</span>
+                    </div>
+                    <span className="text-[10px] font-mono text-slate-400">Del</span>
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => {
+                      setContextMenu(null);
+                      if (f) {
+                        setExitingItem({ id: f.id, type: 'folder', name: f.name, ownerUid: f.ownerUid });
+                      }
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-rose-50 text-rose-600 hover:text-rose-700 rounded-xl flex items-center justify-between transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2">
+                      <LogOut className="w-4 h-4 text-rose-500" />
+                      <span>Exit Group Folder</span>
+                    </div>
+                  </button>
+                )}
+              </>
+            );
+          })()}
+
+          {contextMenu.type === 'guide' && contextMenu.targetId && (() => {
+            const g = guides.find((gui) => gui.id === contextMenu.targetId);
+            const guideIsOwner = g ? isOwner(g) : true;
+            return (
+              <>
                 <button
                   onClick={() => {
-                    const g = guides.find((gui) => gui.id === contextMenu.targetId);
+                    const guideId = contextMenu.targetId;
                     setContextMenu(null);
-                    if (g) onShareItem('guide', g);
+                    if (guideId) onOpenGuidePath(guideId);
                   }}
-                  className="w-full text-left px-3 py-2 hover:bg-sky-50 hover:text-sky-700 rounded-xl flex items-center gap-2 transition-colors cursor-pointer"
+                  className="w-full text-left px-3 py-2 hover:bg-emerald-50 hover:text-emerald-700 rounded-xl flex items-center gap-2 transition-colors cursor-pointer"
                 >
-                  <Share2 className="w-4 h-4 text-sky-600" />
-                  <span>Share / Invite Friends</span>
+                  <BookOpen className="w-4 h-4 text-emerald-600" />
+                  <span>Open Study Path</span>
                 </button>
-              )}
 
-              <button
-                onClick={() => {
-                  const g = guides.find((gui) => gui.id === contextMenu.targetId);
-                  setContextMenu(null);
-                  if (g) {
-                    setRenamingGuideId(g.id);
-                    setRenameGuideInput(g.title);
-                  }
-                }}
-                className="w-full text-left px-3 py-2 hover:bg-slate-100 rounded-xl flex items-center justify-between transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-2">
-                  <Edit3 className="w-4 h-4 text-slate-500" />
-                  <span>Rename Guide</span>
-                </div>
-                <span className="text-[10px] font-mono text-slate-400">F2</span>
-              </button>
+                {onShareItem && guideIsOwner && g && (
+                  <button
+                    onClick={() => {
+                      setContextMenu(null);
+                      onShareItem('guide', g);
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-sky-50 hover:text-sky-700 rounded-xl flex items-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <Share2 className="w-4 h-4 text-sky-600" />
+                    <span>Share / Invite Friends</span>
+                  </button>
+                )}
 
-              <button
-                onClick={() => {
-                  const targetId = contextMenu.targetId;
-                  setContextMenu(null);
-                  if (targetId) onDuplicateGuide(targetId);
-                }}
-                className="w-full text-left px-3 py-2 hover:bg-slate-100 rounded-xl flex items-center gap-2 transition-colors cursor-pointer"
-              >
-                <Copy className="w-4 h-4 text-slate-500" />
-                <span>Duplicate Guide</span>
-              </button>
+                {g && (g.isGroupStudy || (g.members && g.members.length > 1) || (g.ownerUid && g.ownerUid !== currentUser.id)) && (
+                  <button
+                    onClick={() => {
+                      setContextMenu(null);
+                      setJoinedMembersModal({
+                        itemTitle: g.title,
+                        itemType: 'guide',
+                        members: g.members || [],
+                        ownerUid: g.ownerUid || currentUser.id,
+                        ownerName: g.ownerName || currentUser.name,
+                        ownerUserId: g.ownerUserId || currentUser.userId,
+                      });
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-sky-50 hover:text-sky-700 rounded-xl flex items-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <Users className="w-4 h-4 text-sky-600" />
+                    <span>View Joined Members ({g.members?.length || 1})</span>
+                  </button>
+                )}
 
-              <button
-                onClick={() => {
-                  const g = guides.find((gui) => gui.id === contextMenu.targetId);
-                  setContextMenu(null);
-                  if (g) setMovingGuide(g);
-                }}
-                className="w-full text-left px-3 py-2 hover:bg-slate-100 rounded-xl flex items-center gap-2 transition-colors cursor-pointer"
-              >
-                <FolderPlus className="w-4 h-4 text-amber-500" />
-                <span>Move to Folder...</span>
-              </button>
+                {guideIsOwner && (
+                  <button
+                    onClick={() => {
+                      setContextMenu(null);
+                      if (g) {
+                        setRenamingGuideId(g.id);
+                        setRenameGuideInput(g.title);
+                      }
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-slate-100 rounded-xl flex items-center justify-between transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2">
+                      <Edit3 className="w-4 h-4 text-slate-500" />
+                      <span>Rename Guide</span>
+                    </div>
+                    <span className="text-[10px] font-mono text-slate-400">F2</span>
+                  </button>
+                )}
 
-              <div className="my-1 border-t border-slate-100" />
+                <button
+                  onClick={() => {
+                    const targetId = contextMenu.targetId;
+                    setContextMenu(null);
+                    if (targetId) onDuplicateGuide(targetId);
+                  }}
+                  className="w-full text-left px-3 py-2 hover:bg-slate-100 rounded-xl flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Copy className="w-4 h-4 text-slate-500" />
+                  <span>Duplicate Guide</span>
+                </button>
 
-              <button
-                onClick={() => {
-                  const g = guides.find((gui) => gui.id === contextMenu.targetId);
-                  setContextMenu(null);
-                  if (g) setDeletingItem({ id: g.id, type: 'guide', name: g.title });
-                }}
-                className="w-full text-left px-3 py-2 hover:bg-rose-50 hover:text-rose-600 rounded-xl flex items-center justify-between transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-2">
-                  <Trash2 className="w-4 h-4 text-rose-500" />
-                  <span>Delete Guide</span>
-                </div>
-                <span className="text-[10px] font-mono text-slate-400">Del</span>
-              </button>
-            </>
-          )}
+                {guideIsOwner && (
+                  <button
+                    onClick={() => {
+                      setContextMenu(null);
+                      if (g) setMovingGuide(g);
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-slate-100 rounded-xl flex items-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <FolderPlus className="w-4 h-4 text-amber-500" />
+                    <span>Move to Folder...</span>
+                  </button>
+                )}
+
+                <div className="my-1 border-t border-slate-100" />
+
+                {guideIsOwner ? (
+                  <button
+                    onClick={() => {
+                      setContextMenu(null);
+                      if (g) setDeletingItem({ id: g.id, type: 'guide', name: g.title });
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-rose-50 hover:text-rose-600 rounded-xl flex items-center justify-between transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2">
+                      <Trash2 className="w-4 h-4 text-rose-500" />
+                      <span>Delete Guide</span>
+                    </div>
+                    <span className="text-[10px] font-mono text-slate-400">Del</span>
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => {
+                      setContextMenu(null);
+                      if (g) setExitingItem({ id: g.id, type: 'guide', name: g.title, ownerUid: g.ownerUid });
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-rose-50 text-rose-600 hover:text-rose-700 rounded-xl flex items-center justify-between transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2">
+                      <LogOut className="w-4 h-4 text-rose-500" />
+                      <span>Exit Group Study Path</span>
+                    </div>
+                  </button>
+                )}
+              </>
+            );
+          })()}
         </div>
       )}
 
@@ -1140,6 +1294,36 @@ export const GuidesView: React.FC<GuidesViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* JOINED MEMBERS MODAL */}
+      {joinedMembersModal && (
+        <JoinedMembersModal
+          itemTitle={joinedMembersModal.itemTitle}
+          itemType={joinedMembersModal.itemType}
+          members={joinedMembersModal.members}
+          ownerUid={joinedMembersModal.ownerUid}
+          ownerName={joinedMembersModal.ownerName}
+          ownerUserId={joinedMembersModal.ownerUserId}
+          currentUser={currentUser}
+          onClose={() => setJoinedMembersModal(null)}
+        />
+      )}
+
+      {/* EXIT GROUP MODAL */}
+      {exitingItem && (
+        <ExitGroupModal
+          itemTitle={exitingItem.name}
+          itemType={exitingItem.type}
+          onConfirmExit={() => {
+            if (onExitGroup) {
+              onExitGroup(exitingItem.type, exitingItem.id);
+            }
+            setExitingItem(null);
+            setSelectedItem(null);
+          }}
+          onClose={() => setExitingItem(null)}
+        />
       )}
     </div>
   );

@@ -290,6 +290,11 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                               ❌ Access request for "{notif.itemTitle}" was declined.
                             </span>
                           )}
+                          {notif.type === 'material_deleted' && (
+                            <span className="text-rose-600 font-bold">
+                              🗑️ {notif.senderName} deleted the {notif.itemType === 'folder' ? 'folder' : 'study path'} "{notif.itemTitle}". It was removed from your group study library.
+                            </span>
+                          )}
                           {notif.type === 'invitation' && notif.status === 'accepted' && (
                             <span>Joined group study for "{notif.itemTitle}"</span>
                           )}

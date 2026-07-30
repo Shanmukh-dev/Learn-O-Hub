@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { StudyGuide, Lesson } from '../types';
+import { StudyGuide, Lesson, UserProfile } from '../types';
+import { JoinedMembersModal } from './JoinedMembersModal';
 import {
   Check,
   Lock,
@@ -10,20 +11,24 @@ import {
   Layers,
   BookOpen,
   Info,
+  Users,
 } from 'lucide-react';
 
 interface LessonPathViewProps {
   guide: StudyGuide;
+  currentUser?: UserProfile;
   onStartLesson: (lesson: Lesson) => void;
   onCreateGuideClick: () => void;
 }
 
 export const LessonPathView: React.FC<LessonPathViewProps> = ({
   guide,
+  currentUser,
   onStartLesson,
   onCreateGuideClick,
 }) => {
   const [selectedLesson, setSelectedLesson] = useState<Lesson | null>(null);
+  const [showMembersModal, setShowMembersModal] = useState(false);
 
   if (!guide || !guide.sections || guide.sections.length === 0) {
     return (
@@ -74,6 +79,17 @@ export const LessonPathView: React.FC<LessonPathViewProps> = ({
             <span className="px-3 py-1 bg-emerald-900/40 rounded-full text-xs font-bold text-emerald-100">
               {guide.sourceFiles.length} File{guide.sourceFiles.length !== 1 ? 's' : ''}
             </span>
+
+            {(guide.isGroupStudy || (guide.members && guide.members.length > 1) || (guide.ownerUid && guide.ownerUid !== currentUser?.id)) && (
+              <button
+                onClick={() => setShowMembersModal(true)}
+                className="px-3 py-1 bg-sky-400 text-sky-950 hover:bg-sky-300 font-black rounded-full text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
+                title="View Joined Group Members"
+              >
+                <Users className="w-3.5 h-3.5 text-sky-950" />
+                <span>Group Members ({guide.members?.length || 1})</span>
+              </button>
+            )}
           </div>
 
           <h1 className="text-2xl sm:text-3xl font-black mb-2 tracking-tight">
@@ -280,6 +296,19 @@ export const LessonPathView: React.FC<LessonPathViewProps> = ({
             </button>
           </div>
         </div>
+      )}
+
+      {showMembersModal && currentUser && (
+        <JoinedMembersModal
+          itemTitle={guide.title}
+          itemType="guide"
+          members={guide.members || []}
+          ownerUid={guide.ownerUid}
+          ownerName={guide.ownerName}
+          ownerUserId={guide.ownerUserId}
+          currentUser={currentUser}
+          onClose={() => setShowMembersModal(false)}
+        />
       )}
     </div>
   );

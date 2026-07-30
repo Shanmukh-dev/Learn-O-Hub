@@ -52,6 +52,7 @@ import {
   saveMistakeToCloud,
   deleteMistakeFromCloud,
   listenToUserNotifications,
+  exitGroupStudyItem,
 } from './lib/firebase';
 import { Flame, Loader2 } from 'lucide-react';
 
@@ -241,12 +242,21 @@ export default function App() {
 
   // Delete Folder handler
   const handleDeleteFolder = async (folderId: string) => {
-    // Unassign guides in this folder
+    const targetFolder = folders.find((f) => f.id === folderId);
     const guidesInFolder = guides.filter((g) => g.folderId === folderId);
-    for (const g of guidesInFolder) {
-      await saveGuideToCloud(authUser.uid, { ...g, folderId: undefined });
+
+    const isOwner = !targetFolder || !targetFolder.ownerUid || targetFolder.ownerUid === authUser.uid;
+    if (isOwner) {
+      for (const g of guidesInFolder) {
+        await deleteGuideFromCloud(authUser.uid, g.id, g, userProfile);
+      }
+    } else {
+      for (const g of guidesInFolder) {
+        await saveGuideToCloud(authUser.uid, { ...g, folderId: undefined });
+      }
     }
-    await deleteFolderFromCloud(authUser.uid, folderId);
+
+    await deleteFolderFromCloud(authUser.uid, folderId, targetFolder, guidesInFolder, userProfile);
     if (activeFolderId === folderId) {
       setActiveFolderId(undefined);
     }
@@ -291,7 +301,8 @@ export default function App() {
 
   // Delete Guide
   const handleDeleteGuide = async (guideId: string) => {
-    await deleteGuideFromCloud(authUser.uid, guideId);
+    const targetGuide = guides.find((g) => g.id === guideId);
+    await deleteGuideFromCloud(authUser.uid, guideId, targetGuide, userProfile);
 
     if (userProfile.activeGuideId === guideId) {
       const remaining = guides.filter((g) => g.id !== guideId);
@@ -308,6 +319,12 @@ export default function App() {
     if (!target) return;
     const updated = { ...target, folderId };
     await saveGuideToCloud(authUser.uid, updated);
+  };
+
+  // Exit Group Study Path or Folder handler
+  const handleExitGroup = async (itemType: 'folder' | 'guide', itemId: string) => {
+    if (!authUser) return;
+    await exitGroupStudyItem(authUser.uid, itemType, itemId);
   };
 
   // Lesson Completion Handler
@@ -456,6 +473,7 @@ export default function App() {
           {activeTab === 'path' && (
             <LessonPathView
               guide={activeGuide}
+              currentUser={userProfile}
               onStartLesson={(lesson) => setActiveLesson(lesson)}
               onCreateGuideClick={() => setShowCreateGuideModal(true)}
             />
@@ -465,6 +483,7 @@ export default function App() {
             <GuidesView
               guides={guides}
               folders={folders}
+              currentUser={userProfile}
               activeFolderId={activeFolderId}
               onSelectFolder={setActiveFolderId}
               onCreateFolder={handleCreateFolder}
@@ -477,6 +496,7 @@ export default function App() {
               onDeleteGuide={handleDeleteGuide}
               onMoveGuideFolder={handleMoveGuideFolder}
               onShareItem={(type, item) => setShareModalItem({ type, item })}
+              onExitGroup={handleExitGroup}
             />
           )}
 
