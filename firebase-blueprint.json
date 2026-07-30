@@ -1,0 +1,139 @@
+{
+  "entities": {
+    "users": {
+      "title": "Users",
+      "description": "User profile data",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "avatarUrl": { "type": "string" },
+        "totalXp": { "type": "number" },
+        "streakCount": { "type": "number" },
+        "longestStreak": { "type": "number" },
+        "lastStudiedDate": { "type": "string" },
+        "streakFreezeCount": { "type": "number" },
+        "hearts": { "type": "number" },
+        "maxHearts": { "type": "number" },
+        "joinedDate": { "type": "string" },
+        "completedLessonIds": { "type": "array", "items": { "type": "string" } },
+        "activeGuideId": { "type": "string" },
+        "activeDays": { "type": "array", "items": { "type": "string" } },
+        "followingIds": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["id", "name", "email"]
+    },
+    "users/{userId}/folders": {
+      "title": "Folders",
+      "description": "User folders for study guide organization",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "color": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "name", "color"]
+    },
+    "users/{userId}/guides": {
+      "title": "Study Guides",
+      "description": "User study guides and generated lesson paths",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "folderId": { "type": "string" },
+        "decompositionMode": { "type": "string" },
+        "sourceFiles": { "type": "array" },
+        "sections": { "type": "array" },
+        "createdAt": { "type": "string" },
+        "totalLessons": { "type": "number" },
+        "completedLessons": { "type": "number" },
+        "xpEarned": { "type": "number" },
+        "lastStudiedAt": { "type": "string" }
+      },
+      "required": ["id", "title"]
+    },
+    "users/{userId}/achievements": {
+      "title": "Achievements",
+      "description": "User achievement progress",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "icon": { "type": "string" },
+        "unlocked": { "type": "boolean" },
+        "progress": { "type": "number" },
+        "maxProgress": { "type": "number" }
+      },
+      "required": ["id", "title"]
+    },
+    "users/{userId}/mistakes": {
+      "title": "Mistakes",
+      "description": "User queued mistakes for practice sessions",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "guideId": { "type": "string" },
+        "lessonId": { "type": "string" },
+        "questionPrompt": { "type": "string" },
+        "userAnswer": { "type": "string" },
+        "correctAnswer": { "type": "string" },
+        "questionType": { "type": "string" },
+        "options": { "type": "array" },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["id", "guideId", "questionPrompt"]
+    },
+    "notifications": {
+      "title": "Notifications",
+      "description": "Group study invitations and access request alerts",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "type": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderUserId": { "type": "string" },
+        "recipientUid": { "type": "string" },
+        "recipientUserId": { "type": "string" },
+        "itemType": { "type": "string" },
+        "itemId": { "type": "string" },
+        "itemTitle": { "type": "string" },
+        "status": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "type", "senderUid", "recipientUid", "itemType", "itemId", "itemTitle", "status"]
+    }
+  },
+  "security": {
+    "users": {
+      "read": "request.auth != null",
+      "write": "request.auth != null && request.auth.uid == userId"
+    },
+    "users/{userId}/folders": {
+      "read": "request.auth != null",
+      "write": "request.auth != null"
+    },
+    "users/{userId}/guides": {
+      "read": "request.auth != null",
+      "write": "request.auth != null"
+    },
+    "users/{userId}/achievements": {
+      "read": "request.auth != null && request.auth.uid == userId",
+      "write": "request.auth != null && request.auth.uid == userId"
+    },
+    "users/{userId}/mistakes": {
+      "read": "request.auth != null && request.auth.uid == userId",
+      "write": "request.auth != null && request.auth.uid == userId"
+    },
+    "notifications": {
+      "read": "request.auth != null",
+      "write": "request.auth != null"
+    }
+  }
+}

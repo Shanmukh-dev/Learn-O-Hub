@@ -1,0 +1,6 @@
+{
+  "name": "StudyPath",
+  "description": "A Duolingo-style adaptive learning app with AI-powered study guide parsing, vertical winding lesson paths, interactive quizzes, streak tracking, and progress stats.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

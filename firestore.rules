@@ -1,0 +1,37 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && request.auth.uid == userId;
+
+      match /folders/{folderId} {
+        allow read, write: if request.auth != null;
+      }
+
+      match /guides/{guideId} {
+        allow read, write: if request.auth != null;
+      }
+
+      match /achievements/{achievementId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+
+      match /mistakes/{mistakeId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+    }
+
+    match /notifications/{notificationId} {
+      allow read, write: if request.auth != null;
+    }
+
+    match /shared_guides/{guideId} {
+      allow read, write: if request.auth != null;
+    }
+
+    match /shared_folders/{folderId} {
+      allow read, write: if request.auth != null;
+    }
+  }
+}
