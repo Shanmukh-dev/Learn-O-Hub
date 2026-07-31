@@ -108,6 +108,39 @@
         "createdAt": { "type": "string" }
       },
       "required": ["id", "type", "senderUid", "recipientUid", "itemType", "itemId", "itemTitle", "status"]
+    },
+    "study_groups": {
+      "title": "Study Groups",
+      "description": "Group study chats and linked learning materials",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "icon": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "ownerUserId": { "type": "string" },
+        "members": { "type": "array" },
+        "linkedFolderIds": { "type": "array" },
+        "linkedGuideIds": { "type": "array" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "name", "ownerUid"]
+    },
+    "study_groups/{groupId}/messages": {
+      "title": "Group Chat Messages",
+      "description": "Messages sent in group study chat",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "groupId": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "groupId", "senderUid", "text"]
     }
   },
   "security": {
@@ -132,6 +165,14 @@
       "write": "request.auth != null && request.auth.uid == userId"
     },
     "notifications": {
+      "read": "request.auth != null",
+      "write": "request.auth != null"
+    },
+    "study_groups": {
+      "read": "request.auth != null",
+      "write": "request.auth != null"
+    },
+    "study_groups/{groupId}/messages": {
       "read": "request.auth != null",
       "write": "request.auth != null"
     }

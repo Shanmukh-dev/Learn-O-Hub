@@ -74,13 +74,63 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
 
   const progressPercent = Math.round(((currentStepIndex + (isFinished ? 1 : 0)) / totalSteps) * 100);
 
+  // Helper to resolve true correct answer index
+  const getResolvedCorrectAnswerIndex = (q: any): number => {
+    if (!q || !q.options || q.options.length === 0) return 0;
+
+    // 1. Check if correctAnswerText or correctAnswer is provided
+    const targetText = (q.correctAnswerText || q.correctAnswer || '').trim().toLowerCase();
+    if (targetText) {
+      const foundIdx = q.options.findIndex(
+        (opt: string) => opt.trim().toLowerCase() === targetText
+      );
+      if (foundIdx !== -1) return foundIdx;
+
+      const partialIdx = q.options.findIndex(
+        (opt: string) =>
+          opt.trim().toLowerCase().includes(targetText) ||
+          targetText.includes(opt.trim().toLowerCase())
+      );
+      if (partialIdx !== -1) return partialIdx;
+    }
+
+    // 2. Check if explanation contains exact text of one of the options
+    if (q.explanation) {
+      const expLower = q.explanation.toLowerCase();
+      const indexedOptions = q.options
+        .map((opt: string, idx: number) => ({ opt: opt.trim().toLowerCase(), idx }))
+        .filter((item: any) => item.opt.length > 5)
+        .sort((a: any, b: any) => b.opt.length - a.opt.length);
+
+      for (const item of indexedOptions) {
+        if (expLower.includes(item.opt)) {
+          return item.idx;
+        }
+      }
+    }
+
+    // 3. Fall back to correctAnswerIndex if valid
+    if (
+      typeof q.correctAnswerIndex === 'number' &&
+      q.correctAnswerIndex >= 0 &&
+      q.correctAnswerIndex < q.options.length
+    ) {
+      return q.correctAnswerIndex;
+    }
+
+    return 0;
+  };
+
   // Handle MCQ Check
   const handleCheckMcq = () => {
     if (!currentQuestion || selectedMcqOption === null) return;
 
-    const isRight = selectedMcqOption === currentQuestion.correctAnswerIndex;
+    const correctIdx = getResolvedCorrectAnswerIndex(currentQuestion);
+    const isRight = selectedMcqOption === correctIdx;
     setIsCorrectAnswer(isRight);
     setIsAnswerChecked(true);
+
+    const correctOptionText = currentQuestion.options?.[correctIdx] || '';
 
     if (isRight) {
       setCorrectAnswersCount((prev) => prev + 1);
@@ -88,9 +138,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
     } else {
       setHearts((prev) => Math.max(0, prev - 1));
       setAnswerFeedback(
-        `Correct Answer: ${
-          currentQuestion.options?.[currentQuestion.correctAnswerIndex || 0] || ''
-        }. ${currentQuestion.explanation || ''}`
+        `Correct Answer: ${correctOptionText}. ${currentQuestion.explanation || ''}`
       );
 
       // Record mistake
@@ -101,8 +149,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
         questionPrompt: currentQuestion.prompt,
         questionType: 'mcq',
         options: currentQuestion.options,
-        correctAnswer:
-          currentQuestion.options?.[currentQuestion.correctAnswerIndex || 0] || '',
+        correctAnswer: correctOptionText,
         userAnswer: currentQuestion.options?.[selectedMcqOption] || '',
         explanation: currentQuestion.explanation || '',
         date: new Date().toISOString(),

@@ -14,6 +14,7 @@ import {
   doc,
   getDoc,
   setDoc,
+  updateDoc,
   collection,
   onSnapshot,
   deleteDoc,
@@ -22,7 +23,7 @@ import {
   getDocs,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { StudyGuide, Folder, UserProfile, Achievement, MistakeRecord, AppNotification, GroupMember } from '../types';
+import { StudyGuide, Folder, UserProfile, Achievement, MistakeRecord, AppNotification, GroupMember, StudyGroup, GroupMessage } from '../types';
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
@@ -136,6 +137,59 @@ export const saveFolderToCloud = async (userId: string, folder: Folder) => {
   if (!userId) return;
   const folderRef = doc(db, 'users', userId, 'folders', folder.id);
   await setDoc(folderRef, sanitizeForFirestore(folder));
+
+  // If this folder is shared or has members, sync folder and all its guides to all members
+  if (folder.members && folder.members.length > 0) {
+    // 1. Sync folder doc to all members
+    for (const member of folder.members) {
+      if (member.uid !== userId) {
+        try {
+          const memberFolderRef = doc(db, 'users', member.uid, 'folders', folder.id);
+          await setDoc(memberFolderRef, sanitizeForFirestore(folder));
+        } catch (err) {
+          console.error(`Error syncing folder ${folder.id} to member ${member.uid}:`, err);
+        }
+      }
+    }
+
+    // 2. Fetch all guides in this folder for current user and sync them to all members
+    try {
+      const guidesCol = collection(db, 'users', userId, 'guides');
+      const q = query(guidesCol, where('folderId', '==', folder.id));
+      const snap = await getDocs(q);
+      const containedGuides: StudyGuide[] = [];
+      snap.forEach((d) => {
+        containedGuides.push(d.data() as StudyGuide);
+      });
+
+      for (const g of containedGuides) {
+        const updatedGuide: StudyGuide = {
+          ...g,
+          isGroupStudy: true,
+          members: folder.members,
+          groupId: folder.groupId || g.groupId,
+          ownerUid: folder.ownerUid || g.ownerUid || userId,
+          ownerName: folder.ownerName || g.ownerName,
+          ownerUserId: folder.ownerUserId || g.ownerUserId,
+        };
+
+        // Update owner copy
+        await setDoc(doc(db, 'users', userId, 'guides', g.id), sanitizeForFirestore(updatedGuide));
+
+        // Sync to all members
+        for (const member of folder.members) {
+          if (member.uid !== userId) {
+            await setDoc(
+              doc(db, 'users', member.uid, 'guides', g.id),
+              sanitizeForFirestore(updatedGuide)
+            );
+          }
+        }
+      }
+    } catch (err) {
+      console.error(`Error syncing contained guides for folder ${folder.id}:`, err);
+    }
+  }
 };
 
 export const deleteFolderFromCloud = async (
@@ -221,8 +275,78 @@ export const subscribeUserGuides = (
 
 export const saveGuideToCloud = async (userId: string, guide: StudyGuide) => {
   if (!userId) return;
-  const guideRef = doc(db, 'users', userId, 'guides', guide.id);
-  await setDoc(guideRef, sanitizeForFirestore(guide));
+
+  let guideToSave: StudyGuide = { ...guide };
+
+  // If the guide belongs to a folder, check if that folder is shared or linked to a group
+  if (guideToSave.folderId) {
+    try {
+      const folderRef = doc(db, 'users', userId, 'folders', guideToSave.folderId);
+      const folderSnap = await getDoc(folderRef);
+      if (folderSnap.exists()) {
+        const folderData = folderSnap.data() as Folder;
+        if (
+          folderData.isGroupStudy ||
+          (folderData.members && folderData.members.length > 0) ||
+          folderData.groupId
+        ) {
+          guideToSave.isGroupStudy = true;
+          if (folderData.members && folderData.members.length > 0) {
+            guideToSave.members = folderData.members;
+          }
+          if (folderData.groupId) {
+            guideToSave.groupId = folderData.groupId;
+          }
+          if (folderData.ownerUid) {
+            guideToSave.ownerUid = folderData.ownerUid;
+            guideToSave.ownerName = folderData.ownerName;
+            guideToSave.ownerUserId = folderData.ownerUserId;
+          }
+        }
+      }
+    } catch (err) {
+      console.error('Error checking parent folder sharing status:', err);
+    }
+  }
+
+  // Save to current user's guides collection
+  const guideRef = doc(db, 'users', userId, 'guides', guideToSave.id);
+  await setDoc(guideRef, sanitizeForFirestore(guideToSave));
+
+  // If this guide has members, sync it to all members' guides collections
+  if (guideToSave.members && guideToSave.members.length > 0) {
+    for (const member of guideToSave.members) {
+      if (member.uid !== userId) {
+        try {
+          const memberGuideRef = doc(db, 'users', member.uid, 'guides', guideToSave.id);
+          await setDoc(memberGuideRef, sanitizeForFirestore(guideToSave));
+        } catch (err) {
+          console.error(`Error syncing guide ${guideToSave.id} to member ${member.uid}:`, err);
+        }
+      }
+    }
+  }
+
+  // If linked to a study group, ensure group linkedGuideIds contains this guide id
+  if (guideToSave.groupId) {
+    try {
+      const groupRef = doc(db, 'study_groups', guideToSave.groupId);
+      const groupSnap = await getDoc(groupRef);
+      if (groupSnap.exists()) {
+        const groupData = groupSnap.data() as StudyGroup;
+        const currentGuideIds = groupData.linkedGuideIds || [];
+        if (!currentGuideIds.includes(guideToSave.id)) {
+          await setDoc(
+            groupRef,
+            { linkedGuideIds: [...currentGuideIds, guideToSave.id], updatedAt: new Date().toISOString() },
+            { merge: true }
+          );
+        }
+      }
+    } catch (err) {
+      console.error('Error syncing guide to study group linkedGuideIds:', err);
+    }
+  }
 };
 
 export const deleteGuideFromCloud = async (
@@ -595,44 +719,51 @@ export const respondToInvitation = async (
         ownerUserId: notif.itemOwnerUserId,
         members: uniqueMembers,
       };
-      await setDoc(
-        doc(db, 'users', recipientProfile.id, 'folders', folderData.id),
-        sanitizeForFirestore(folderData)
-      );
 
-      // Update owner's copy with the new member list
-      await setDoc(
-        doc(db, 'users', notif.itemOwnerUid, 'folders', folderData.id),
-        { isGroupStudy: true, members: uniqueMembers },
-        { merge: true }
-      );
+      // Sync folder to all members
+      for (const member of uniqueMembers) {
+        await setDoc(
+          doc(db, 'users', member.uid, 'folders', folderData.id),
+          sanitizeForFirestore(folderData)
+        );
+      }
 
-      // Copy contained guides if present
-      if (notif.containedGuides && notif.containedGuides.length > 0) {
-        for (const guide of notif.containedGuides) {
-          const guideData: StudyGuide = {
-            ...guide,
-            folderId: folderData.id,
-            isGroupStudy: true,
-            ownerUid: notif.itemOwnerUid,
-            ownerName: notif.itemOwnerName,
-            ownerUserId: notif.itemOwnerUserId,
-            members: uniqueMembers,
-          };
+      // Fetch all guides currently in owner's folder to ensure complete sync
+      let folderGuides: StudyGuide[] = [];
+      try {
+        const ownerGuidesCol = collection(db, 'users', notif.itemOwnerUid, 'guides');
+        const q = query(ownerGuidesCol, where('folderId', '==', folderData.id));
+        const snap = await getDocs(q);
+        snap.forEach((d) => folderGuides.push(d.data() as StudyGuide));
+      } catch (err) {
+        console.error('Error querying owner guides for accepted invitation:', err);
+      }
+
+      if (folderGuides.length === 0 && notif.containedGuides && notif.containedGuides.length > 0) {
+        folderGuides = notif.containedGuides;
+      }
+
+      for (const guide of folderGuides) {
+        const guideData: StudyGuide = {
+          ...guide,
+          folderId: folderData.id,
+          isGroupStudy: true,
+          ownerUid: notif.itemOwnerUid,
+          ownerName: notif.itemOwnerName,
+          ownerUserId: notif.itemOwnerUserId,
+          members: uniqueMembers,
+        };
+
+        for (const member of uniqueMembers) {
           await setDoc(
-            doc(db, 'users', recipientProfile.id, 'guides', guideData.id),
+            doc(db, 'users', member.uid, 'guides', guideData.id),
             sanitizeForFirestore(guideData)
-          );
-          await setDoc(
-            doc(db, 'users', notif.itemOwnerUid, 'guides', guideData.id),
-            { isGroupStudy: true, members: uniqueMembers },
-            { merge: true }
           );
         }
       }
 
       if (onAccessGranted) {
-        onAccessGranted('folder', folderData, notif.containedGuides);
+        onAccessGranted('folder', folderData, folderGuides);
       }
     } else {
       const guideData: StudyGuide = {
@@ -746,37 +877,45 @@ export const respondToAccessRequest = async (
         ownerUserId: ownerProfile.userId,
         members: uniqueMembers,
       };
-      await setDoc(
-        doc(db, 'users', notif.senderUid, 'folders', folderData.id),
-        sanitizeForFirestore(folderData)
-      );
 
-      // Update owner's copy with the new member list
-      await setDoc(
-        doc(db, 'users', ownerProfile.id, 'folders', folderData.id),
-        { isGroupStudy: true, members: uniqueMembers },
-        { merge: true }
-      );
+      // Sync folder to all members
+      for (const member of uniqueMembers) {
+        await setDoc(
+          doc(db, 'users', member.uid, 'folders', folderData.id),
+          sanitizeForFirestore(folderData)
+        );
+      }
 
-      if (containedGuides && containedGuides.length > 0) {
-        for (const guide of containedGuides) {
-          const guideData: StudyGuide = {
-            ...guide,
-            folderId: folderData.id,
-            isGroupStudy: true,
-            ownerUid: ownerProfile.id,
-            ownerName: ownerProfile.name,
-            ownerUserId: ownerProfile.userId,
-            members: uniqueMembers,
-          };
+      // Query owner's guides in folder
+      let folderGuides: StudyGuide[] = [];
+      try {
+        const ownerGuidesCol = collection(db, 'users', ownerProfile.id, 'guides');
+        const q = query(ownerGuidesCol, where('folderId', '==', folderData.id));
+        const snap = await getDocs(q);
+        snap.forEach((d) => folderGuides.push(d.data() as StudyGuide));
+      } catch (err) {
+        console.error('Error querying owner guides for access request:', err);
+      }
+
+      if (folderGuides.length === 0 && containedGuides && containedGuides.length > 0) {
+        folderGuides = containedGuides;
+      }
+
+      for (const guide of folderGuides) {
+        const guideData: StudyGuide = {
+          ...guide,
+          folderId: folderData.id,
+          isGroupStudy: true,
+          ownerUid: ownerProfile.id,
+          ownerName: ownerProfile.name,
+          ownerUserId: ownerProfile.userId,
+          members: uniqueMembers,
+        };
+
+        for (const member of uniqueMembers) {
           await setDoc(
-            doc(db, 'users', notif.senderUid, 'guides', guideData.id),
+            doc(db, 'users', member.uid, 'guides', guideData.id),
             sanitizeForFirestore(guideData)
-          );
-          await setDoc(
-            doc(db, 'users', ownerProfile.id, 'guides', guideData.id),
-            { isGroupStudy: true, members: uniqueMembers },
-            { merge: true }
           );
         }
       }
@@ -855,4 +994,244 @@ export const exitGroupStudyItem = async (
     }
   }
 };
+
+// ==========================================
+// STUDY GROUPS & GROUP CHATS
+// ==========================================
+
+// Subscribe to all Study Groups where user is owner or member
+export const subscribeUserStudyGroups = (
+  userId: string,
+  onUpdate: (groups: StudyGroup[]) => void
+): (() => void) => {
+  if (!userId) return () => {};
+
+  const groupsCol = collection(db, 'study_groups');
+
+  return onSnapshot(
+    groupsCol,
+    (snap) => {
+      const list: StudyGroup[] = [];
+      snap.forEach((d) => {
+        const data = d.data() as StudyGroup;
+        const isMember =
+          data.ownerUid === userId ||
+          (data.members && data.members.some((m) => m.uid === userId));
+        if (isMember) {
+          list.push(data);
+        }
+      });
+
+      // Sort newest or last updated first
+      list.sort((a, b) => {
+        const timeA = new Date(a.lastMessageAt || a.createdAt).getTime();
+        const timeB = new Date(b.lastMessageAt || b.createdAt).getTime();
+        return timeB - timeA;
+      });
+
+      onUpdate(list);
+    },
+    (err) => {
+      console.error('Error listening to study groups:', err);
+    }
+  );
+};
+
+// Save / Update Study Group details
+export const saveStudyGroupToCloud = async (group: StudyGroup): Promise<void> => {
+  if (!group || !group.id) return;
+  const groupRef = doc(db, 'study_groups', group.id);
+  await setDoc(groupRef, sanitizeForFirestore(group), { merge: true });
+};
+
+// Delete Study Group
+export const deleteStudyGroupFromCloud = async (groupId: string): Promise<void> => {
+  if (!groupId) return;
+  const groupRef = doc(db, 'study_groups', groupId);
+  await deleteDoc(groupRef);
+};
+
+// Subscribe to Messages in a Study Group Chat
+export const subscribeGroupMessages = (
+  groupId: string,
+  onUpdate: (messages: GroupMessage[]) => void
+): (() => void) => {
+  if (!groupId) return () => {};
+
+  const messagesCol = collection(db, 'study_groups', groupId, 'messages');
+
+  return onSnapshot(
+    messagesCol,
+    (snap) => {
+      const list: GroupMessage[] = [];
+      snap.forEach((d) => {
+        list.push(d.data() as GroupMessage);
+      });
+
+      // Sort by createdAt ascending (oldest to newest)
+      list.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+      onUpdate(list);
+    },
+    (err) => {
+      console.error('Error listening to group chat messages:', err);
+    }
+  );
+};
+
+// Send a message in a Study Group Chat
+export const sendGroupChatMessage = async (
+  groupId: string,
+  message: GroupMessage
+): Promise<void> => {
+  if (!groupId || !message) return;
+
+  const msgRef = doc(db, 'study_groups', groupId, 'messages', message.id);
+  await setDoc(msgRef, sanitizeForFirestore(message));
+
+  // Update group's last message info
+  const groupRef = doc(db, 'study_groups', groupId);
+  await setDoc(
+    groupRef,
+    {
+      lastMessageText: message.text,
+      lastMessageAt: message.createdAt,
+      updatedAt: new Date().toISOString(),
+    },
+    { merge: true }
+  );
+};
+
+// Delete an individual message from a group chat
+export const deleteGroupChatMessage = async (
+  groupId: string,
+  messageId: string
+): Promise<void> => {
+  if (!groupId || !messageId) return;
+  const msgRef = doc(db, 'study_groups', groupId, 'messages', messageId);
+  await deleteDoc(msgRef);
+};
+
+// Toggle emoji reaction on a group message
+export const toggleGroupChatMessageReaction = async (
+  groupId: string,
+  messageId: string,
+  emoji: string,
+  userUid: string
+): Promise<void> => {
+  if (!groupId || !messageId || !emoji || !userUid) return;
+  const msgRef = doc(db, 'study_groups', groupId, 'messages', messageId);
+  const snap = await getDoc(msgRef);
+  if (!snap.exists()) return;
+
+  const data = snap.data() as GroupMessage;
+  const currentReactions: Record<string, string[]> = data.reactions || {};
+  const currentUsersForEmoji: string[] = currentReactions[emoji] || [];
+
+  let updatedUsersForEmoji: string[];
+  if (currentUsersForEmoji.includes(userUid)) {
+    updatedUsersForEmoji = currentUsersForEmoji.filter((u) => u !== userUid);
+  } else {
+    updatedUsersForEmoji = [...currentUsersForEmoji, userUid];
+  }
+
+  const updatedReactions = { ...currentReactions };
+  if (updatedUsersForEmoji.length > 0) {
+    updatedReactions[emoji] = updatedUsersForEmoji;
+  } else {
+    delete updatedReactions[emoji];
+  }
+
+  await updateDoc(msgRef, { reactions: updatedReactions });
+};
+
+// Clear all message history in a group chat (Admin/Owner only)
+export const clearGroupChatHistory = async (groupId: string): Promise<void> => {
+  if (!groupId) return;
+  const messagesCol = collection(db, 'study_groups', groupId, 'messages');
+  const snap = await getDocs(messagesCol);
+  const deletePromises = snap.docs.map((d) => deleteDoc(d.ref));
+  await Promise.all(deletePromises);
+
+  // Clear last message in group metadata
+  const groupRef = doc(db, 'study_groups', groupId);
+  await setDoc(
+    groupRef,
+    {
+      lastMessageText: '',
+      lastMessageAt: '',
+      updatedAt: new Date().toISOString(),
+    },
+    { merge: true }
+  );
+};
+
+// Automatically share linked materials to ALL group members without manual acceptance
+export const syncGroupLinkedMaterials = async (
+  group: StudyGroup,
+  linkedFolders: Folder[],
+  linkedGuides: StudyGuide[],
+  allUserGuides: StudyGuide[]
+): Promise<void> => {
+  if (!group || !group.members || group.members.length === 0) return;
+
+  // 1. Process linked Folders
+  for (const folder of linkedFolders) {
+    const updatedFolder: Folder = {
+      ...folder,
+      isGroupStudy: true,
+      groupId: group.id,
+      members: group.members,
+    };
+
+    // Find all guides contained inside this folder
+    const folderGuides = allUserGuides.filter((g) => g.folderId === folder.id);
+
+    // Sync folder & contained guides to every member's store
+    for (const member of group.members) {
+      try {
+        await setDoc(
+          doc(db, 'users', member.uid, 'folders', folder.id),
+          sanitizeForFirestore(updatedFolder)
+        );
+
+        for (const g of folderGuides) {
+          const updatedGuide: StudyGuide = {
+            ...g,
+            isGroupStudy: true,
+            groupId: group.id,
+            members: group.members,
+          };
+          await setDoc(
+            doc(db, 'users', member.uid, 'guides', g.id),
+            sanitizeForFirestore(updatedGuide)
+          );
+        }
+      } catch (err) {
+        console.error(`Error syncing folder ${folder.id} to member ${member.uid}:`, err);
+      }
+    }
+  }
+
+  // 2. Process standalone linked Guides
+  for (const guide of linkedGuides) {
+    const updatedGuide: StudyGuide = {
+      ...guide,
+      isGroupStudy: true,
+      groupId: group.id,
+      members: group.members,
+    };
+
+    for (const member of group.members) {
+      try {
+        await setDoc(
+          doc(db, 'users', member.uid, 'guides', guide.id),
+          sanitizeForFirestore(updatedGuide)
+        );
+      } catch (err) {
+        console.error(`Error syncing guide ${guide.id} to member ${member.uid}:`, err);
+      }
+    }
+  }
+};
+
 

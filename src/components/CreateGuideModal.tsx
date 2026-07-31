@@ -223,6 +223,71 @@ function adjustSectionsLessonCountClient(
   return validSections.length > 0 ? validSections : rawSections;
 }
 
+function sanitizeQuestionsClient(questions: any[]): any[] {
+  return (questions || []).map((q) => {
+    if (q.type === 'mcq') {
+      const rawOpts = Array.isArray(q.options) ? [...q.options] : [];
+      const fallbackOpts = [
+        'Core principle and fundamental structure',
+        'Secondary implementation detail',
+        'External contextual factor',
+        'Historical development background',
+      ];
+      while (rawOpts.length < 4) {
+        rawOpts.push(fallbackOpts[rawOpts.length % fallbackOpts.length]);
+      }
+      const cleanOptions = rawOpts.slice(0, 4);
+
+      const rawCorrectText = (q.correctAnswerText || q.correctAnswer || '').toString().trim();
+      let correctAnswerStr = '';
+
+      if (rawCorrectText) {
+        const foundIdx = cleanOptions.findIndex(
+          (opt: string) => opt.toLowerCase().trim() === rawCorrectText.toLowerCase()
+        );
+        if (foundIdx !== -1) {
+          correctAnswerStr = cleanOptions[foundIdx];
+        } else {
+          correctAnswerStr = rawCorrectText;
+          cleanOptions[0] = rawCorrectText;
+        }
+      }
+
+      if (!correctAnswerStr) {
+        const givenIdx =
+          typeof q.correctAnswerIndex === 'number' &&
+          q.correctAnswerIndex >= 0 &&
+          q.correctAnswerIndex < 4
+            ? q.correctAnswerIndex
+            : 0;
+        correctAnswerStr = cleanOptions[givenIdx] || cleanOptions[0];
+      }
+
+      const shuffledOptions = [...cleanOptions];
+      for (let i = shuffledOptions.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [shuffledOptions[i], shuffledOptions[j]] = [shuffledOptions[j], shuffledOptions[i]];
+      }
+
+      let finalIndex = shuffledOptions.indexOf(correctAnswerStr);
+      if (finalIndex === -1) {
+        finalIndex = 0;
+        correctAnswerStr = shuffledOptions[0];
+      }
+
+      return {
+        ...q,
+        type: 'mcq',
+        options: shuffledOptions,
+        correctAnswerIndex: finalIndex,
+        correctAnswerText: correctAnswerStr,
+        correctAnswer: correctAnswerStr,
+      };
+    }
+    return q;
+  });
+}
+
 // Client-side fallback lesson generator
 function generateSectionsClientSide(
   guideTitle: string,
@@ -438,7 +503,7 @@ export const CreateGuideModal: React.FC<CreateGuideModalProps> = ({
             xpValue: 15 + Math.floor(Math.random() * 10),
             estimatedMinutes: les.estimatedMinutes || 4,
             cards: les.cards || [],
-            questions: les.questions || [],
+            questions: sanitizeQuestionsClient(les.questions || []),
             completed: false,
           };
         });

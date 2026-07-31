@@ -20,6 +20,8 @@ import { OnboardingUserIdModal } from './components/OnboardingUserIdModal';
 import { ShareModal } from './components/ShareModal';
 import { NotificationsModal } from './components/NotificationsModal';
 import { LinkInviteModal } from './components/LinkInviteModal';
+import { CreateGroupModal } from './components/CreateGroupModal';
+import { StudyGroupsView } from './components/StudyGroupsView';
 
 import {
   StudyGuide,
@@ -29,6 +31,8 @@ import {
   MistakeRecord,
   Lesson,
   AppNotification,
+  StudyGroup,
+  GroupMember,
 } from './types';
 import {
   recordLessonCompletion,
@@ -53,6 +57,10 @@ import {
   deleteMistakeFromCloud,
   listenToUserNotifications,
   exitGroupStudyItem,
+  subscribeUserStudyGroups,
+  saveStudyGroupToCloud,
+  syncGroupLinkedMaterials,
+  fetchAllLearners,
 } from './lib/firebase';
 import { Flame, Loader2 } from 'lucide-react';
 
@@ -65,6 +73,11 @@ export default function App() {
   const [folders, setFolders] = useState<Folder[]>([]);
   const [achievements, setAchievements] = useState<Achievement[]>([]);
   const [mistakes, setMistakes] = useState<MistakeRecord[]>([]);
+
+  // Study Groups State
+  const [studyGroups, setStudyGroups] = useState<StudyGroup[]>([]);
+  const [showCreateGroupModal, setShowCreateGroupModal] = useState(false);
+  const [friendsList, setFriendsList] = useState<UserProfile[]>([]);
 
   const [activeTab, setActiveTab] = useState<NavTab>('path');
   const [activeFolderId, setActiveFolderId] = useState<string | undefined>(undefined);
@@ -163,12 +176,23 @@ export default function App() {
       setNotifications(cloudNotifs);
     });
 
+    const unSubGroups = subscribeUserStudyGroups(authUser.uid, (cloudGroups) => {
+      setStudyGroups(cloudGroups);
+    });
+
+    // Fetch all learners to populate friends list
+    fetchAllLearners().then((learners) => {
+      const otherLearners = learners.filter((l) => l.id !== authUser.uid);
+      setFriendsList(otherLearners);
+    });
+
     return () => {
       unSubFolders();
       unSubGuides();
       unSubAchs();
       unSubMistakes();
       unSubNotifs();
+      unSubGroups();
     };
   }, [authUser]);
 
@@ -219,6 +243,42 @@ export default function App() {
 
     setShowCreateGuideModal(false);
     setActiveTab('path');
+  };
+
+  // Create Study Group handler
+  const handleCreateGroup = async (
+    name: string,
+    description: string,
+    icon: string,
+    members: GroupMember[],
+    linkedFolderIds: string[],
+    linkedGuideIds: string[]
+  ) => {
+    if (!authUser || !userProfile) return;
+
+    const newGroup: StudyGroup = {
+      id: 'group_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+      name,
+      description,
+      icon,
+      ownerUid: authUser.uid,
+      ownerName: userProfile.name,
+      ownerUserId: userProfile.userId,
+      members,
+      linkedFolderIds,
+      linkedGuideIds,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    await saveStudyGroupToCloud(newGroup);
+
+    const targetFolders = folders.filter((f) => linkedFolderIds.includes(f.id));
+    const targetGuides = guides.filter((g) => linkedGuideIds.includes(g.id));
+    await syncGroupLinkedMaterials(newGroup, targetFolders, targetGuides, guides);
+
+    setShowCreateGroupModal(false);
+    setActiveTab('groups');
   };
 
   // Create Folder handler
@@ -500,6 +560,24 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'groups' && (
+            <div className="p-4 md:p-8 max-w-7xl mx-auto">
+              <StudyGroupsView
+                groups={studyGroups}
+                currentUser={userProfile}
+                friends={friendsList}
+                allFolders={folders}
+                allGuides={guides}
+                onCreateGroupClick={() => setShowCreateGroupModal(true)}
+                onOpenGuidePath={(guideId) => handleSelectGuide(guideId)}
+                onSelectFolder={(folderId) => {
+                  setActiveFolderId(folderId);
+                  setActiveTab('guides');
+                }}
+              />
+            </div>
+          )}
+
           {activeTab === 'friends' && (
             <FriendsView
               currentUserProfile={userProfile}
@@ -566,6 +644,19 @@ export default function App() {
           folders={folders}
           onClose={() => setShowCreateGuideModal(false)}
           onGuideCreated={handleGuideCreated}
+        />
+      )}
+
+      {/* Create Study Group Modal */}
+      {showCreateGroupModal && userProfile && (
+        <CreateGroupModal
+          isOpen={showCreateGroupModal}
+          onClose={() => setShowCreateGroupModal(false)}
+          currentUser={userProfile}
+          friends={friendsList}
+          folders={folders}
+          guides={guides}
+          onCreateGroup={handleCreateGroup}
         />
       )}
 

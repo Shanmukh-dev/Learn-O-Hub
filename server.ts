@@ -78,20 +78,67 @@ function sanitizeSectionData(sections: any[]): any[] {
           while (validOpts.length < 4) {
             validOpts.push(fallbackOpts[validOpts.length % fallbackOpts.length]);
           }
-          return {
-            ...q,
-            type: 'mcq',
-            prompt: cleanPrompt,
-            options: validOpts.slice(0, 4),
-            correctAnswerIndex:
+          const cleanOptions = validOpts.slice(0, 4);
+
+          // Determine the correct answer string from AI response or fallback
+          const rawCorrectText = sanitizeString(q.correctAnswerText || q.correctAnswer || '');
+          let correctAnswerStr = '';
+
+          if (rawCorrectText) {
+            const foundIdx = cleanOptions.findIndex(
+              (opt) => opt.toLowerCase().trim() === rawCorrectText.toLowerCase().trim()
+            );
+            if (foundIdx !== -1) {
+              correctAnswerStr = cleanOptions[foundIdx];
+            } else {
+              const partialIdx = cleanOptions.findIndex(
+                (opt) =>
+                  opt.toLowerCase().includes(rawCorrectText.toLowerCase()) ||
+                  rawCorrectText.toLowerCase().includes(opt.toLowerCase())
+              );
+              if (partialIdx !== -1) {
+                correctAnswerStr = cleanOptions[partialIdx];
+              } else {
+                correctAnswerStr = rawCorrectText;
+                cleanOptions[0] = rawCorrectText;
+              }
+            }
+          }
+
+          if (!correctAnswerStr) {
+            const givenIdx =
               typeof q.correctAnswerIndex === 'number' &&
               q.correctAnswerIndex >= 0 &&
               q.correctAnswerIndex < 4
                 ? q.correctAnswerIndex
-                : 0,
+                : 0;
+            correctAnswerStr = cleanOptions[givenIdx] || cleanOptions[0];
+          }
+
+          // Randomize option order so Choice A is not always correct
+          const shuffledOptions = [...cleanOptions];
+          for (let i = shuffledOptions.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [shuffledOptions[i], shuffledOptions[j]] = [shuffledOptions[j], shuffledOptions[i]];
+          }
+
+          let finalIndex = shuffledOptions.indexOf(correctAnswerStr);
+          if (finalIndex === -1) {
+            finalIndex = 0;
+            correctAnswerStr = shuffledOptions[0];
+          }
+
+          return {
+            ...q,
+            type: 'mcq',
+            prompt: cleanPrompt,
+            options: shuffledOptions,
+            correctAnswerIndex: finalIndex,
+            correctAnswerText: correctAnswerStr,
+            correctAnswer: correctAnswerStr,
             explanation:
               sanitizeString(q.explanation) ||
-              'This answer directly reflects the fundamental principles described in the study notes.',
+              `The correct answer is "${correctAnswerStr}". This aligns directly with the core study material.`,
           };
         } else {
           const cleanModelAns = sanitizeString(q.modelAnswer);
@@ -495,10 +542,12 @@ This study path is designed for STANDARD BALANCED LEARNING (15 TO 20 LESSONS OVE
   * example: practical example if applicable
 - 2 Assessment Questions:
   1. Multiple Choice Question (MCQ):
-     * prompt: clear question stem
-     * options: array of EXACTLY 4 distractor options
-     * correctAnswerIndex: number 0, 1, 2, or 3
+     * prompt: clear, specific question stem
+     * options: array of EXACTLY 4 distinct option choices (containing 1 TRUE correct answer and 3 realistic distractors)
+     * correctAnswerText: the EXACT text string of the TRUE correct answer from the 'options' array
+     * correctAnswerIndex: integer index (0, 1, 2, or 3) indicating the exact position of 'correctAnswerText' in the 'options' array
      * explanation: clear reason why the correct option is right
+     * CRITICAL FOR MCQ: 'correctAnswerText' MUST match one of the choices in 'options'. Make sure 'correctAnswerIndex' corresponds to the index of that correct answer choice in 'options'. DO NOT default 'correctAnswerIndex' to 0 unless option 0 is the genuine correct answer!
   2. Short Answer Question:
      * prompt: question requiring a concise written response (1-2 sentences)
      * modelAnswer: standard ideal answer
@@ -559,6 +608,7 @@ This study path is designed for STANDARD BALANCED LEARNING (15 TO 20 LESSONS OVE
                                   type: Type.ARRAY,
                                   items: { type: Type.STRING },
                                 },
+                                correctAnswerText: { type: Type.STRING },
                                 correctAnswerIndex: { type: Type.NUMBER },
                                 explanation: { type: Type.STRING },
                                 modelAnswer: { type: Type.STRING },

@@ -1,7 +1,7 @@
 import React from 'react';
-import { Compass, BookOpen, BarChart3, User, Sparkles, UserPlus } from 'lucide-react';
+import { Compass, BookOpen, BarChart3, User, Sparkles, UserPlus, Users } from 'lucide-react';
 
-export type NavTab = 'path' | 'guides' | 'friends' | 'progress' | 'profile';
+export type NavTab = 'path' | 'guides' | 'groups' | 'friends' | 'progress' | 'profile';
 
 interface SidebarNavProps {
   activeTab: NavTab;
@@ -17,6 +17,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   const navItems = [
     { id: 'path', label: 'LEARN PATH', icon: Compass },
     { id: 'guides', label: 'STUDY GUIDES', icon: BookOpen },
+    { id: 'groups', label: 'STUDY GROUPS', icon: Users },
     { id: 'friends', label: 'FRIENDS', icon: UserPlus },
     { id: 'progress', label: 'PROGRESS', icon: BarChart3 },
     { id: 'profile', label: 'PROFILE', icon: User },

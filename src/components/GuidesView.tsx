@@ -117,18 +117,31 @@ export const GuidesView: React.FC<GuidesViewProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
 
   // Filter folders and guides based on search query
+  // Shared materials in a study group are visible in the study guides tab ONLY for the owner.
+  // For non-owners, group materials are hidden from the study guides tab and accessed via the study group file manager interface.
   const query = searchQuery.trim().toLowerCase();
   
-  const matchingFolders = folders.filter((f) =>
-    f.name.toLowerCase().includes(query)
-  );
+  const matchingFolders = folders.filter((f) => {
+    const itemIsOwner = isOwner(f);
+    const isGroupShared = Boolean(f.groupId || f.isGroupStudy || (f.members && f.members.length > 0));
+    if (isGroupShared && !itemIsOwner) {
+      return false;
+    }
+    return f.name.toLowerCase().includes(query);
+  });
 
   const matchingGuides = guides.filter((g) => {
+    const itemIsOwner = isOwner(g);
+    const isGroupShared = Boolean(g.groupId || g.isGroupStudy || (g.members && g.members.length > 0));
+    if (isGroupShared && !itemIsOwner) {
+      return false;
+    }
+
     const matchesSearch =
       query === '' ||
       g.title.toLowerCase().includes(query) ||
-      g.description.toLowerCase().includes(query) ||
-      g.sourceFiles.some((sf) => sf.name.toLowerCase().includes(query));
+      (g.description && g.description.toLowerCase().includes(query)) ||
+      (g.sourceFiles && g.sourceFiles.some((sf) => sf.name.toLowerCase().includes(query)));
 
     const matchesFolder = query !== '' ? true : (activeFolderId ? g.folderId === activeFolderId : true);
     return matchesSearch && matchesFolder;

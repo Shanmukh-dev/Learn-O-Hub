@@ -34,6 +34,7 @@ export interface Folder {
   ownerName?: string;
   ownerUserId?: string;
   members?: GroupMember[];
+  groupId?: string;
 }
 
 export interface TeachingCard {
@@ -51,6 +52,8 @@ export interface Question {
   prompt: string;
   options?: string[]; // 4 options for MCQ
   correctAnswerIndex?: number; // 0-3
+  correctAnswerText?: string;
+  correctAnswer?: string;
   explanation?: string;
   modelAnswer?: string; // for short answer
   keywords?: string[];
@@ -101,6 +104,46 @@ export interface StudyGuide {
   ownerName?: string;
   ownerUserId?: string;
   members?: GroupMember[];
+  groupId?: string;
+}
+
+export interface GroupMessage {
+  id: string;
+  groupId: string;
+  senderUid: string;
+  senderName: string;
+  senderUserId?: string;
+  senderAvatar?: string;
+  text: string;
+  createdAt: string;
+  attachment?: {
+    type: 'guide' | 'folder';
+    id: string;
+    title: string;
+  };
+  replyTo?: {
+    id: string;
+    senderName: string;
+    text: string;
+  };
+  reactions?: Record<string, string[]>; // Map of emoji -> array of senderUids
+}
+
+export interface StudyGroup {
+  id: string;
+  name: string;
+  description?: string;
+  icon?: string;
+  ownerUid: string;
+  ownerName: string;
+  ownerUserId?: string;
+  members: GroupMember[];
+  linkedFolderIds: string[];
+  linkedGuideIds: string[];
+  createdAt: string;
+  updatedAt?: string;
+  lastMessageText?: string;
+  lastMessageAt?: string;
 }
 
 export interface AppNotification {
